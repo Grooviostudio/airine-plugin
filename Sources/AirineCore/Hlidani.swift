@@ -110,6 +110,8 @@ public struct Hlidani: Sendable {
         let zahozeno = try kopie.zahodHlaseni(id: id, cesta: cesta)
         var c = try kopie.stav("cesty", [String: String].self) ?? [:]
         if c[cesta] != nil { c[cesta] = nil; try kopie.nastavStav("cesty", c) }
+        var om = try kopie.stav(Nahlasovani.otiskyMist, [String: String].self) ?? [:]
+        if om.removeValue(forKey: Nahlasovani.klicMista(id, cesta)) != nil { try kopie.nastavStav(Nahlasovani.otiskyMist, om) }
         // Karta, kterou server ještě nezná, nemá místo, které by mohlo zmizet:
         // zmizelé místo neznámé karty by server odmítl a s ním celou dávku.
         if zahozeno, try kopie.karta(id) == nil, try !kopie.fronta(vcetneOdmitnutych: true).contains(where: { $0.hlaseni.id == id }) {
@@ -202,9 +204,16 @@ extension Kopie {
         var otisky = try stav("otisky", [String: String].self) ?? [:]
         for (c, i) in cesty where i == h.id { cesty[c] = id }
         if let o = otisky.removeValue(forKey: h.id) { otisky[id] = o }
+        var otiskyMist = try stav(Nahlasovani.otiskyMist, [String: String].self) ?? [:]
+        let pre = h.id + "\n"
+        for (k, o) in otiskyMist where k.hasPrefix(pre) {
+            otiskyMist[k] = nil
+            otiskyMist[Nahlasovani.klicMista(id, String(k.dropFirst(pre.count)))] = o
+        }
         try db.transakce {
             try nastavStav("cesty", cesty)
             try nastavStav("otisky", otisky)
+            try nastavStav(Nahlasovani.otiskyMist, otiskyMist)
             for p in try fronta(vcetneOdmitnutych: true) where p.hlaseni.id == h.id && p.hlaseni.otisk != h.otisk {
                 var n = p.hlaseni
                 try db.proved("DELETE FROM fronta WHERE klic = ?", [.text("\(n.id):\(n.otisk)")])

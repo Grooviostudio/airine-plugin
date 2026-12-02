@@ -126,15 +126,24 @@ public struct Nahlasovani: Sendable {
 
         let otisk = Otisk.sha256(data)
         var otisky = try kopie.stav("otisky", [String: String].self) ?? [:]
-        // Předchozí verze = poslední, kterou odsud plugin nahlásil, jinak
-        // poslední známá ze serveru. Podle ní server pozná rozpor.
+        var otiskyMist = try kopie.stav(Self.otiskyMist, [String: String].self) ?? [:]
+        let klicMista = Self.klicMista(id, url.path)
+        // Předchozí verze = poslední, kterou plugin nahlásil z TÉHLE cesty.
+        // Podle ní server pozná rozpor. Paměť jen podle id nestačí: dvě místní
+        // kopie jednoho souboru (např. checkout a worktree) s jiným obsahem by
+        // se hlásily každá s otiskem té druhé jako předchozím a server by
+        // obě hlášení bral jako návrat k dřívější verzi, dokola.
         let znamaKarta = try kopie.karta(id)
-        let predchozi = otisky[id] ?? znamaKarta?.otisk
+        let predchozi = try otiskyMist[klicMista]
+            ?? prvniPredchozi(id: id, cesta: url.path, otisk: otisk, posledni: otisky[id], karta: znamaKarta, otiskyMist: otiskyMist)
         // Táž verze na nové cestě (přesun) se hlásí znovu: server přidá místo.
         let cestaZnama = try kopie.stav("cesty", [String: String].self)?[url.path] == id
             || znamaKarta.map { k in (k.mista ?? []).contains { $0.cesta == url.path } || k.mista == nil } ?? true
         if predchozi == otisk && cestaZnama {
-            if podleCesty && !zkouska { try zapamatujCestu(url.path, id) }
+            if !zkouska {
+                if podleCesty { try zapamatujCestu(url.path, id) }
+                if otiskyMist[klicMista] == nil { otiskyMist[klicMista] = otisk; try kopie.nastavStav(Self.otiskyMist, otiskyMist) }
+            }
             return .beze_zmeny
         }
 
@@ -172,8 +181,10 @@ public struct Nahlasovani: Sendable {
         )
         if !zkouska {
             try kopie.zaradit(hl)
-            otisky[id] = otisk
+            otisky[id] = otisk                       // poslední z kterékoli cesty (počty v Hlidani)
+            otiskyMist[klicMista] = otisk
             try kopie.nastavStav("otisky", otisky)
+            try kopie.nastavStav(Self.otiskyMist, otiskyMist)
             if podleCesty { try zapamatujCestu(url.path, id) }
         }
         var rada: String?
@@ -250,5 +261,49 @@ public struct Nahlasovani: Sendable {
         var otisky = try kopie.stav("otisky", [String: String].self) ?? [:]
         otisky[id] = serverovy
         try kopie.nastavStav("otisky", otisky)
+        // Sloučeno: další verze z kterékoli místní cesty navazuje na server.
+        var mista = try kopie.stav(Self.otiskyMist, [String: String].self) ?? [:]
+        for c in try mistniCesty(id) { mista[Self.klicMista(id, c)] = serverovy }
+        try kopie.nastavStav(Self.otiskyMist, mista)
+    }
+
+    // MARK: paměť otisků podle cesty
+
+    /// Stav kopie: "id\ncesta" → poslední otisk nahlášený z té cesty.
+    static let otiskyMist = "otisky_mist"
+    static func klicMista(_ id: String, _ cesta: String) -> String { id + "\n" + cesta }
+
+    /// Cesty karty `id` na tomhle Macu, které plugin zná: z paměti otisků,
+    /// z paměti cest (soubory bez id) a z míst karty u tohohle zařízení.
+    func mistniCesty(_ id: String) throws -> Set<String> {
+        var c = Set<String>()
+        let pre = id + "\n"
+        for k in (try kopie.stav(Self.otiskyMist, [String: String].self) ?? [:]).keys where k.hasPrefix(pre) {
+            c.insert(String(k.dropFirst(pre.count)))
+        }
+        for (cesta, i) in try kopie.stav("cesty", [String: String].self) ?? [:] where i == id { c.insert(cesta) }
+        let moje = { (m: Misto) in zarizeni == nil || m.zarizeni_id == nil || m.zarizeni_id == zarizeni }
+        for m in try kopie.karta(id)?.mista ?? [] where moje(m) { if let p = m.cesta, p.hasPrefix("/") { c.insert(p) } }
+        return c
+    }
+
+    /// Předchozí verze pro cestu, ze které plugin ještě nehlásil: první
+    /// hlášení po aktualizaci pluginu (dřív se otisk pamatoval jen podle id),
+    /// nebo nová kopie souboru.
+    /// - Obsah je ten, který odsud šel naposledy, nebo ten, který má server:
+    ///   kopie se nezměnila, předchozí = tentýž otisk (nic se neposílá, nebo jen
+    ///   nové místo).
+    /// - Jiný obsah a jiná existující kopie téže karty na tomhle Macu: nevíme,
+    ///   z čeho tahle kopie vznikla. Předchozí se neuvádí, server ji tak nevezme
+    ///   jako návrat ani jako novou verzi: známý obsah = už přijato, neznámý =
+    ///   rozpor (dvě kopie se opravdu rozešly).
+    /// - Jinak jediná kopie změněná, když plugin neběžel: jako dřív, navazuje
+    ///   na poslední nahlášenou, jinak na verzi serveru.
+    func prvniPredchozi(id: String, cesta: String, otisk: String, posledni: String?, karta: Karta?,
+                        otiskyMist: [String: String]) throws -> String? {
+        if otisk == posledni || otisk == karta?.otisk { return otisk }
+        let jine = try mistniCesty(id).filter { $0 != cesta && FileManager.default.fileExists(atPath: $0) }
+        if !jine.isEmpty { return nil }
+        return posledni ?? karta?.otisk
     }
 }

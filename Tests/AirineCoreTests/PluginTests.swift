@@ -314,6 +314,73 @@ func soubor(_ d: Domov, _ jmeno: String, _ obsah: String) throws -> String {
         #expect(f[1].hlaseni.otisk_predchozi == o1)
     }
 
+    /// Dvě místní kopie jednoho souboru (stejné id, jiná cesta, jiný obsah):
+    /// každá navazuje na svůj vlastní poslední otisk, ne na otisk té druhé.
+    /// Dřív se kopie hlásily střídavě s otiskem té druhé jako předchozím
+    /// a server z toho při každém průchodu dělal návrat k dřívější verzi.
+    @Test func dveKopieStejnehoIdNedelajiNavrat() async throws {
+        let d = try docasnyDomov(); let k = try kopie(d); let server = MockServer()
+        let hl = "---\nname: dvojice\ndescription: d\nairine:\n  typ: brief\n  id: k9\n---\n"
+        let pA = try soubor(d, "checkout/dvojice.md", hl + "obsah A\n")
+        let pB = try soubor(d, "worktree/dvojice.md", hl + "obsah B\n")
+        let n = Nahlasovani(kopie: k)
+        guard case .zarazeno(_, let oA, _) = try n.nahlas(cesta: pA),
+              case .zarazeno(_, let oB, _) = try n.nahlas(cesta: pB) else { Issue.record("první průchod"); return }
+        let f = try k.fronta()
+        #expect(f.first { $0.hlaseni.otisk == oB }?.hlaseni.otisk_predchozi == nil)   // ne oA
+        let v = try await Synchronizace(kopie: k, api: server).probehni()
+        #expect(v.rozpory == ["k9"])                          // kopie se rozešly: rozpor, ne nová verze
+
+        // Další průchody: A beze změny. B (v rozporu, server ji ještě nevede
+        // jako místo) smí nanejvýš znovu nahlásit své místo, vždy se svým
+        // vlastním otiskem jako předchozím, nikdy s otiskem kopie A.
+        for _ in 0..<3 {
+            #expect(try n.nahlas(cesta: pA) == .beze_zmeny)
+            _ = try n.nahlas(cesta: pB)
+            for p in try k.fronta() {
+                #expect(p.hlaseni.otisk == oB && p.hlaseni.otisk_predchozi == oB)
+            }
+            _ = try await Synchronizace(kopie: k, api: server).probehni()
+        }
+        #expect(await server.pocetVerzi("k9") == 2)          // žádná další verze
+
+        // Úprava jedné kopie navazuje na její vlastní předchozí otisk.
+        try (hl + "obsah A2\n").write(toFile: pA, atomically: true, encoding: .utf8)
+        try n.nahlas(cesta: pA)
+        #expect(try k.fronta().last?.hlaseni.otisk_predchozi == oA)
+    }
+
+    /// Po aktualizaci pluginu zná kopie jen starou paměť podle id. První
+    /// průchod nesmí poslat návrat ani falešný rozpor.
+    @Test func prvniPruchodPoAktualizaciBezNavratu() async throws {
+        let server = MockServer()
+        let hl = "---\nname: po-aktualizaci\ndescription: d\nairine:\n  typ: brief\n  id: k10\n---\n"
+        let d = try docasnyDomov(); let k = try kopie(d)
+        let pA = try soubor(d, "checkout/po-aktualizaci.md", hl + "A\n")
+        let pB = try soubor(d, "worktree/po-aktualizaci.md", hl + "B\n")
+        let oA = Otisk.sha256(Data((hl + "A\n").utf8)), oB = Otisk.sha256(Data((hl + "B\n").utf8))
+        await server.pridej(Karta(id: "k10", name: "po-aktualizaci", otisk: oA))
+        _ = try await Synchronizace(kopie: k, api: server).probehni()
+        try k.nastavStav("otisky", ["k10": oB])             // stará verze naposledy hlásila kopii B
+        let n = Nahlasovani(kopie: k)
+        #expect(try n.nahlas(cesta: pA) == .beze_zmeny)       // A = verze serveru
+        #expect(try n.nahlas(cesta: pB) == .beze_zmeny)       // B = naposledy odsud nahlášená
+        #expect(try k.fronta().isEmpty)
+        #expect(try n.nahlas(cesta: pA) == .beze_zmeny)       // ani další průchod nic nepošle
+        #expect(try n.nahlas(cesta: pB) == .beze_zmeny)
+
+        // Jediná kopie, změněná, když plugin neběžel: navazuje jako dřív.
+        let d2 = try docasnyDomov(); let k2 = try kopie(d2)
+        let p = try soubor(d2, "jedina.md", hl + "A\n")
+        _ = try await Synchronizace(kopie: k2, api: server).probehni()
+        try k2.nastavStav("otisky", ["k10": oA])
+        try (hl + "A3\n").write(toFile: p, atomically: true, encoding: .utf8)
+        try Nahlasovani(kopie: k2).nahlas(cesta: p)
+        #expect(try k2.fronta().last?.hlaseni.otisk_predchozi == oA)
+        let v = try await Synchronizace(kopie: k2, api: server).probehni()
+        #expect(v.rozpory.isEmpty && v.odeslano == 1)
+    }
+
     @Test func odmitnuteHlaseniCekaNaOpravu() async throws {
         let d = try docasnyDomov(); let k = try kopie(d); let server = MockServer()
         var h = Hlaseni(id: "k4", otisk: "x", radku: 1, bajty: 1)
