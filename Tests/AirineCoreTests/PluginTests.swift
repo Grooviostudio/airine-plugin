@@ -966,6 +966,34 @@ func soubor(_ d: Domov, _ jmeno: String, _ obsah: String) throws -> String {
 @Suite struct ObsahTests {
     let briefText = "---\nname: brief\ndescription: Brief\nairine:\n  typ: brief\n  id: ob1\n---\nTělo briefu\n"
 
+    /// Dohnání obsahu posílá popis a typ jen z hlavičky souboru, ne ze staré
+    /// místní kopie: hodnoty, které agent mezitím nastavil v Airine, zůstanou.
+    @Test func dohnaniNeprepisePopisATypZeStareKopie() async throws {
+        let stara = Karta(id: "s1", name: "s1", popis: "Stará", typ: "brief", otisk: "o")
+        let bez = try #require(Obsah.hlaseni(stara, cesta: "/x/s1.md", data: Data("jen text\n".utf8)))
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(bez)) as? [String: Any])
+        #expect(json["popis"] == nil && json["typ"] == nil, "bez hlavičky se klíče neposílají")
+        let cizi = try #require(Obsah.hlaseni(stara, cesta: "/x/s1.md", data: Data("---\ndescription: Cizí\n---\nx\n".utf8)))
+        #expect(cizi.popis == nil, "cizí description bez bloku airine: není náš popis")
+        // Negativní: hodnoty z hlavičky odejdou.
+        let s = try #require(Obsah.hlaseni(stara, cesta: "/x/s1.md", data: Data("---\nairine:\n  id: s1\n  popis: Z hlavičky\n  typ: postup\n---\nx\n".utf8)))
+        #expect(s.popis == "Z hlavičky" && s.typ == "postup")
+
+        // Celou cestou: agent změnil popis a typ jen v Airine, kopie je stará.
+        let d = try docasnyDomov(); let k = try kopie(d); let server = MockServer()
+        let cesta = try soubor(d, "s2.md", "obsah\n")
+        var karta = Karta(id: "s2", name: "s2", popis: "Stará", typ: "brief", otisk: Otisk.sha256(Data("obsah\n".utf8)), mista: [Misto(cesta: cesta)])
+        karta.menit = true
+        await server.pridej(karta)
+        _ = try await Synchronizace(kopie: k, api: server).probehni()
+        await server.uprav("s2") { $0.popis = "Od agenta"; $0.typ = "postup" }
+        let v = try await Obsah.dohon(kopie: k, api: server)
+        let ma = await server.maObsah("s2")
+        #expect(v.nahrano == 1 && ma)
+        #expect(await server.karty["s2"]?.popis == "Od agenta")
+        #expect(await server.karty["s2"]?.typ == "postup")
+    }
+
     @Test func synchronizacePosleObsahSKartou() async throws {
         let d = try docasnyDomov(); let k = try kopie(d); let server = MockServer()
         let cesta = try soubor(d, "brief.md", briefText)

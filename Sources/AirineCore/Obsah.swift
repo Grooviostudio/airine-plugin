@@ -100,7 +100,13 @@ public enum Obsah {
     /// v Airine už má. Server u téže verze jen přidá obsah (`katalog_hlaseni`).
     static func hlaseni(_ k: Karta, cesta: String, data: Data) -> Hlaseni? {
         guard let otisk = k.otisk else { return nil }
-        return Hlaseni(id: k.id, name: k.name, popis: k.popis, typ: k.typ, klient_id: k.klient_id,
+        // Popis a typ jen z hlavičky souboru (jako `Nahlasovani`): místní kopie
+        // může být starší než Airine a chybějící klíč server nechá, jak je.
+        let h = Hlavicka.precti(String(decoding: data, as: UTF8.self))
+        let skill = URL(fileURLWithPath: cesta).lastPathComponent == "SKILL.md"
+        let pole = h.karta(skillSouborem: skill)
+        let nase = skill || !h.blok.isEmpty || !h.meta.isEmpty
+        return Hlaseni(id: k.id, name: k.name, popis: nase ? pole.popis : nil, typ: nase ? pole.typ : nil, klient_id: k.klient_id,
                        projekt_id: k.projekt_id, slozka_id: k.slozka_id, fakta: k.fakta,
                        nahrazuje: k.nahrazuje, vychazi_z: k.vychazi_z, cesta: cesta, otisk: otisk,
                        radku: radku(data), bajty: data.count)
