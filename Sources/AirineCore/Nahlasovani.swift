@@ -150,13 +150,18 @@ public struct Nahlasovani: Sendable {
         let propojeny = try kopie.projekt(pro: url.deletingLastPathComponent().path)
         var k = h.karta(skillSouborem: skill)
         if !nase && !k.skill { k.name = nil; k.popis = nil }
-        // Co hlavička neříká: u známé karty platí, co má karta (popis, typ a vazby
-        // z Airine se novou verzí nemažou), jinak se to odvodí z cesty jako
-        // u importu. Popis se nevymýšlí, karta bez popisu je v pořádku.
+        // Co hlavička neříká: u známé karty platí, co má karta (vazby z Airine
+        // se novou verzí nemažou), jinak se to odvodí z cesty jako u importu.
+        // Popis a typ posílá hlášení jen z hlavičky: chybějící klíč server
+        // nechá, jak je. Místní kopie karty může být starší než Airine
+        // (popis a typ, které mezitím nastavil agent), a poslat ji by je smazalo.
+        // Typ z cesty jde jako `typ_navrh`, ten server použije jen u nové karty.
+        // Popis se nevymýšlí, karta bez popisu je v pořádku.
         let znama = znamaKarta?.bez_prava == true ? nil : znamaKarta
         let jmeno = (k.name?.isEmpty == false ? k.name : nil) ?? znama?.name ?? Self.jmenoZCesty(url.path)
-        let typ = k.typ ?? znama?.typ ?? Self.typZCesty(url.path, koren: korenSlozek(url.path))
-        let popis = k.popis ?? znama?.popis ?? ""
+        let typ = k.typ
+        let typNavrh = typ == nil ? Self.typZCesty(url.path, koren: korenSlozek(url.path)) : nil
+        let popis = k.popis
         let projekt = k.projekt ?? znama?.projekt_id ?? propojeny
         let vazby = odkazy ? Odkazy.zeSouboru(obsah, url: url, koren: try kopie.koren(pro: url.path).map { URL(fileURLWithPath: $0) }) : nil
         let hl = Hlaseni(
@@ -177,7 +182,8 @@ public struct Nahlasovani: Sendable {
             bajty: data.count,
             hlavicka: h.text,
             odkazy: vazby?.odkazy,
-            odkazy_oriznuto: vazby?.oriznuto == true ? true : nil
+            odkazy_oriznuto: vazby?.oriznuto == true ? true : nil,
+            typ_navrh: typNavrh
         )
         if !zkouska {
             try kopie.zaradit(hl)
@@ -188,7 +194,7 @@ public struct Nahlasovani: Sendable {
             if podleCesty { try zapamatujCestu(url.path, id) }
         }
         var rada: String?
-        if popis.trimmingCharacters(in: .whitespaces).isEmpty {
+        if (popis ?? znama?.popis ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
             rada = "Airine: soubor je v katalogu jako „\(jmeno)“, zatím bez popisu (doplní se v Airine v Revizi)."
             if !skill { rada! += " Chceš-li, přidej hlavičku airine: s polem popis (jednou větou, k čemu soubor je); plugin ji při dalším uložení převezme." }
         }

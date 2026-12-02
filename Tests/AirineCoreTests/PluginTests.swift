@@ -66,8 +66,11 @@ actor MockServer: AirineAPI {
         if rozpor {
             k.rozpor = true
         } else {
-            k.rozpor = nil; k.name = h.name ?? k.name; k.popis = h.popis; k.projekt_id = h.projekt_id; k.otisk = h.otisk
-            k.mista = [Misto(zarizeni_id: zarizeni, cesta: h.cesta, otisk: h.otisk)]; k.typ = h.typ; k.nahrazuje = h.nahrazuje
+            // Jako server: chybějící popis a typ karta nechá, nová dostane návrh typu.
+            let nova = karty[h.id] == nil
+            k.rozpor = nil; k.name = h.name ?? k.name; k.popis = h.popis ?? k.popis; k.projekt_id = h.projekt_id; k.otisk = h.otisk
+            k.mista = [Misto(zarizeni_id: zarizeni, cesta: h.cesta, otisk: h.otisk)]; k.nahrazuje = h.nahrazuje
+            k.typ = h.typ ?? (nova ? h.typ_navrh ?? "poznamky" : k.typ)
             k.fakta = h.fakta
         }
         karty[h.id] = k
@@ -76,6 +79,9 @@ actor MockServer: AirineAPI {
     }
 
     func pocetVerzi(_ id: String) -> Int { verze[id]?.count ?? 0 }
+
+    /// Změna karty jen na serveru (např. agent přes MCP); kanál změn o ní neví.
+    func uprav(_ id: String, _ f: (inout Karta) -> Void) { if var k = karty[id] { f(&k); karty[id] = k } }
 
     /// Strop souborů workspace: nová karta nad ním dostane `strop_souboru`.
     var strop: Int? = nil
@@ -689,7 +695,7 @@ func soubor(_ d: Domov, _ jmeno: String, _ obsah: String) throws -> String {
         guard case .zarazeno(let id, _, let rada) = v else { Issue.record("nezařazeno: \(v)"); return }
         #expect(try String(contentsOfFile: cesta, encoding: .utf8) == telo)
         let h = try #require(try k.fronta().first?.hlaseni)
-        #expect(h.name == "zapis-schuzky" && h.typ == "zapis" && h.popis == "", "cizí description není naše")
+        #expect(h.name == "zapis-schuzky" && h.typ == nil && h.typ_navrh == "zapis" && h.popis == nil, "cizí description není naše")
         #expect(rada?.contains("bez popisu") == true && v.proAgenta == rada)
         // Druhé uložení beze změny = táž karta podle cesty, nic nového.
         #expect(try Nahlasovani(kopie: k).nahlas(cesta: cesta) == .beze_zmeny)
@@ -718,8 +724,34 @@ func soubor(_ d: Domov, _ jmeno: String, _ obsah: String) throws -> String {
         try "jiný text\n".write(toFile: cesta, atomically: true, encoding: .utf8)
         guard case .zarazeno(_, _, let rada) = try Nahlasovani(kopie: k).nahlas(cesta: cesta) else { Issue.record(""); return }
         let h = try #require(try k.fronta().last?.hlaseni)
-        #expect(h.popis == "Doplněno v Airine" && h.typ == "postup")
-        #expect(rada == nil)
+        #expect(h.popis == nil && h.typ == nil, "hlavička je nemá, server je nechá")
+        #expect(rada == nil, "karta popis má")
+    }
+
+    /// Popis a typ nastavil agent v Airine a místní kopie o nich ještě neví.
+    /// Hlášení souboru bez hlavičky je nesmaže (dřív poslalo "" a typ z cesty).
+    @Test func popisATypOdAgentaZustanouIPriStareKopii() async throws {
+        let d = try docasnyDomov(); let k = try kopie(d); let server = MockServer()
+        let cesta = try soubor(d, "Brief hero.md", "scénář\n")
+        guard case .zarazeno(let id, _, _) = try Nahlasovani(kopie: k).nahlas(cesta: cesta) else { Issue.record(""); return }
+        _ = try await Synchronizace(kopie: k, api: server).probehni()
+        #expect(await server.karty[id]?.typ == "brief", "nová karta: typ z cesty")
+        // Agent přes MCP nastaví popis a typ jen na serveru.
+        await server.uprav(id) { $0.popis = "Scénář hero videa"; $0.typ = "postup" }
+        try "scénář v2\n".write(toFile: cesta, atomically: true, encoding: .utf8)
+        guard case .zarazeno = try Nahlasovani(kopie: k).nahlas(cesta: cesta) else { Issue.record(""); return }
+        let h = try #require(try k.fronta().last?.hlaseni)
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(h)) as? [String: Any])
+        #expect(json["popis"] == nil && json["typ"] == nil, "klíče se neposílají")
+        _ = try await Synchronizace(kopie: k, api: server).probehni()
+        #expect(await server.karty[id]?.popis == "Scénář hero videa")
+        #expect(await server.karty[id]?.typ == "postup")
+        // Negativní: hodnota, která v hlavičce je, kartu změní.
+        try "---\nairine:\n  id: \(id)\n  name: hero\n  popis: Z hlavičky\n  typ: nabidka\n---\nscénář v3\n".write(toFile: cesta, atomically: true, encoding: .utf8)
+        guard case .zarazeno = try Nahlasovani(kopie: k).nahlas(cesta: cesta) else { Issue.record("hlavička"); return }
+        _ = try await Synchronizace(kopie: k, api: server).probehni()
+        #expect(await server.karty[id]?.popis == "Z hlavičky")
+        #expect(await server.karty[id]?.typ == "nabidka")
     }
 
     @Test func typZCestyJakoImport() {
