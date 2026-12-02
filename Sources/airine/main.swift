@@ -395,12 +395,14 @@ case "mcp":
         _ = try? await Synchronizace.spust(domov: d, kopie: kopie) { HttpAirine(nastaveni: $0, token: tok) }
     }, slozky: { (try? Nastaveni.nacti(d))?.slozky ?? [] }, zarizeni: { (try? Nastaveni.nacti(d))?.zarizeni },
        workspace: nazevWorkspace, vychoziCesta: kontext)
-    while let radek = readLine(strippingNewline: true) {
-        if radek.isEmpty { continue }
-        if let odp = await server.zpracuj(radek) {
-            FileHandle.standardOutput.write(Data((odp + "\n").utf8))
-        }
-    }
+    // Po zavřené session nesmí proces zůstat viset: konec stdin, zmizelý
+    // rodič nebo SIGHUP ho ukončí (i když běží synchronizace).
+    KonecProcesu.nastavSignaly()
+    let hlidac = KonecProcesu.hlidejRodice { exit(0) }
+    await KonecProcesu.smycka(cti: { readLine(strippingNewline: true) }, zpracuj: { await server.zpracuj($0) },
+                              zapis: { FileHandle.standardOutput.write(Data(($0 + "\n").utf8)) })
+    hlidac.cancel()
+    exit(0)
 
 case "profily":
     let vse = [Profily.vychozi] + mapa.profily.keys.filter { $0 != Profily.vychozi }.sorted()
