@@ -109,7 +109,11 @@ public final class MistniMcp: @unchecked Sendable {
                 await synchronizuj?(kopie)
             }
             // Projekt bez karet (výslovné projekt_id ne): celý katalog místo prázdné odpovědi.
-            return try Doporuceni(kopie: kopie, projekt: projekt, zalozni: arg["projekt_id"] == nil).text(fronta: kopie.fronta().count, workspace: workspace)
+            var d = try Doporuceni(kopie: kopie, projekt: projekt, zalozni: arg["projekt_id"] == nil)
+            // Skilly na disku: osobní a ve složce, ve které agent pracuje.
+            let cwd = (arg["cesta"] as? String) ?? vychoziCesta
+            d.skilly = (try? SkillyNaDisku.kontrola(kopie: kopie, koreny: SkillyNaDisku.koreny(cwd: cwd, koren: cwd.flatMap { try? kopie.koren(pro: $0) }), zarizeni: zarizeni())) ?? []
+            return d.text(fronta: try kopie.fronta().count, workspace: workspace)
         case "nahlas_soubor":
             guard let cesta = arg["cesta"] as? String else { return "Chybí cesta." }
             let v = try Nahlasovani(kopie: kopie, slozky: slozky(), zarizeni: zarizeni()).nahlas(cesta: cesta)

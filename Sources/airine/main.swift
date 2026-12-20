@@ -222,9 +222,11 @@ case "doporuceni":
     do {
         // Hook: krátký úvod (nanejvýš 5 karet projektu), ne celý katalog.
         let fronta = try kopie.fronta().count
-        text = hook
-            ? try Doporuceni(kopie: kopie, projekt: projekt).textHook(fronta: fronta, workspace: nazevWorkspace)
-            : try Doporuceni(kopie: kopie, projekt: projekt, zalozni: !vse).text(fronta: fronta, workspace: nazevWorkspace)
+        var d = hook ? try Doporuceni(kopie: kopie, projekt: projekt) : try Doporuceni(kopie: kopie, projekt: projekt, zalozni: !vse)
+        // Skilly na disku proti kopii (nahrazené, starší, místně změněné).
+        // Chyba čtení disku úvod neshodí, blok jen chybí.
+        d.skilly = (try? SkillyNaDisku.kontrola(kopie: kopie, koreny: SkillyNaDisku.koreny(cwd: cwd, koren: try? kopie.koren(pro: cwd)), zarizeni: n.zarizeni)) ?? []
+        text = hook ? d.textHook(fronta: fronta, workspace: nazevWorkspace) : d.text(fronta: fronta, workspace: nazevWorkspace)
     }
     catch { if hook { exit(0) }; chyba("\(error)") }
     if hook {

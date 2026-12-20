@@ -68,6 +68,11 @@ airine slozky pridej ~/Prace/FirmaB --profil firma-b
   karet (jméno a id). Celý katalog dá `co_plati` nebo `airine doporuceni`; ty u propojeného
   projektu bez karet ukážou celý katalog workspace s větou proč. Propojení zruší
   `airine propoj --zrus`.
+- Hook i `co_plati` porovnají skilly na disku (`~/.claude/skills/<skill>/SKILL.md` a
+  `.claude/skills` pracovní složky) s místní kopií: nahrazený (s platnou kartou), starší
+  verze, místní nenahlášená změna, platné jen počtem; nejvýš 10 řádků. Čte jen `SKILL.md`
+  s `metadata.airine-id`, nic nepřepisuje. Ve složce s projektem `co_plati` ukáže i
+  pravidla firmy (karty bez projektu a klienta typu pravidla, postup, skill, šablona).
 - Výchozí profil zůstává, kde byl, se stejnými jmény v Klíčence. Bez `profily.json` se nic
   nemění.
 - Lišta synchronizuje i další profily, jeden po druhém. Hlídání složek (FSEvents) běží zatím

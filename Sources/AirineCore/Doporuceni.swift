@@ -11,6 +11,9 @@ public struct Doporuceni: Sendable {
     public let archivovane: [Karta]
     public let stavK: Date?
     public let navod: Navod?
+    /// Skilly na disku tohoto Macu proti kopii (`SkillyNaDisku.kontrola`).
+    /// Prázdné = kontrola neběžela nebo žádný skill s kartou na disku není.
+    public var skilly: [SkillNaDisku] = []
     /// Propojený projekt, ke kterému zatím není žádná platná karta: místo
     /// prázdné hlavičky se ukáže celý katalog (jen se `zalozni: true`).
     public private(set) var prazdnyProjekt: String?
@@ -19,7 +22,7 @@ public struct Doporuceni: Sendable {
     /// ať agent nedostane prázdnou hlavičku (hook a `co_plati`).
     public init(kopie: Kopie, projekt: String?, zalozni: Bool = false) throws {
         let vsechny = try kopie.karty()
-        if zalozni, let p = projekt, try Doporuceni(kopie: kopie, projekt: p).platne.isEmpty {
+        if zalozni, let p = projekt, try Doporuceni(kopie: kopie, projekt: p).platne.allSatisfy({ Self.firemni($0) }) {
             self = try Doporuceni(kopie: kopie, projekt: nil)
             self.prazdnyProjekt = p
             return
@@ -33,8 +36,13 @@ public struct Doporuceni: Sendable {
         // Klienta projektu plugin pozná z vlastních karet (contact_id kterékoli
         // karty s tím projektem); bez takové karty klientské karty vynechá.
         let klient = projekt.flatMap { p in vsechny.first { $0.projekt_id == p && $0.klient_id != nil }?.klient_id }
+        // Jako serverové co_plati: k projektu patří i pravidla firmy (rozsah
+        // firma: karta bez projektu i klienta typu pravidla, postup, skill,
+        // šablona; TYPY_PRAVIDEL v lib/mcp-katalog.js). Dřív je místní
+        // co_plati ve složce s projektem vynechalo, takže firemní skilly chyběly.
         let vse = vsechny.filter {
             projekt == nil || $0.projekt_id == projekt || ($0.projekt_id == nil && klient != nil && $0.klient_id == klient)
+                || Self.firemni($0)
         }
         // Archivovaná karta je duplicita, kterou člověk schoval: agent ji nemá
         // používat, jen vědět, že ji jde vrátit.
@@ -44,6 +52,10 @@ public struct Doporuceni: Sendable {
         // archivů a pracovní poznámky (TIK-2026-0045).
         platne = zive.filter { $0.bez_prava != true && !nahrazenaId.contains($0.id) }
             .sorted {
+                // S projektem napřed jeho a klientovy karty, firemní za nimi
+                // (přednost projekt > klient > firma jako na serveru).
+                let (fa, fb) = (projekt != nil && Self.firemni($0), projekt != nil && Self.firemni($1))
+                if fa != fb { return fb }
                 let (a, b) = ($0.popis?.isEmpty == false, $1.popis?.isEmpty == false)
                 return a != b ? a : ($0.updated_at ?? "") > ($1.updated_at ?? "")
             }
@@ -53,6 +65,14 @@ public struct Doporuceni: Sendable {
         bezPrava = vse.filter { $0.bez_prava == true }
         stavK = kopie.posledniSynchronizace
         navod = kopie.navod
+    }
+
+    /// Typy, které serverové co_plati bere jako pravidla (`TYPY_PRAVIDEL`).
+    static let typyPravidel: Set<String> = ["pravidla", "postup", "skill", "sablona"]
+
+    /// Karta firmy (bez projektu i klienta) s pravidly: platí v každém projektu.
+    static func firemni(_ k: Karta) -> Bool {
+        k.projekt_id == nil && k.klient_id == nil && typyPravidel.contains(k.typ ?? "")
     }
 
     static let cas: DateFormatter = {
@@ -66,7 +86,8 @@ public struct Doporuceni: Sendable {
 
     public func textHook(fronta: Int = 0, workspace: String? = nil) -> String {
         var r = ["# Airine" + (workspace.map { " (workspace \($0))" } ?? "")]
-        let karty = projekt == nil ? [] : platne
+        // Úvod ukazuje jen karty projektu a klienta; firemní pravidla dá co_plati.
+        let karty = projekt == nil ? [] : platne.filter { !Self.firemni($0) }
         if !karty.isEmpty {
             r.append("Ke složce patří projekt v Airine. Nejnovější karty (celý seznam dá co_plati):")
             for k in karty.prefix(5) {
@@ -77,6 +98,17 @@ public struct Doporuceni: Sendable {
         r.append("Znalosti hledej přes najdi_soubory celou otázkou, pak precti_soubor na nejlepší shodu.")
         if navod != nil { r.append("Firma má návod pro agenty, vypíše ho co_plati.") }
         if fronta > 0 { r.append("Čeká na odeslání do Airine: \(fronta) hlášení.") }
+        // Skilly na disku hned pod nadpis, kolik se jich vejde do limitu;
+        // co se nevejde, jde do posledního řádku jako počet.
+        if !skilly.isEmpty {
+            let zbytek = r.joined(separator: "\n").utf8.count
+            for strop in stride(from: SkillyNaDisku.stropRadku, through: 3, by: -1) {
+                let blok = SkillyNaDisku.text(skilly, strop: strop) ?? []
+                if zbytek + blok.joined(separator: "\n").utf8.count + 1 <= Self.hookLimit || strop == 3 {
+                    r.insert(contentsOf: blok, at: 1); break
+                }
+            }
+        }
         var t = r.joined(separator: "\n")
         // Pojistka na dlouhé jméno workspace: řeže se po celých znacích.
         while t.utf8.count > Self.hookLimit { t.removeLast() }
@@ -95,6 +127,7 @@ public struct Doporuceni: Sendable {
         } else if projekt == nil {
             r.append("Složka není propojená s projektem v Airine (`airine propoj <projekt_id>`). Ukazuju celý katalog.")
         }
+        if let s = SkillyNaDisku.text(skilly) { r += s }
         if platne.isEmpty { r.append("K projektu zatím nic nahlášeného.") }
         for k in platne.prefix(40) {
             var radek = "- \(k.name ?? k.id)"
