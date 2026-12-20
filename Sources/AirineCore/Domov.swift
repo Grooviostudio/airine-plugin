@@ -73,7 +73,7 @@ public struct Nastaveni: Codable, Sendable {
         if let data = try? Data(contentsOf: domov.nastaveni) {
             return try JSONDecoder().decode(Nastaveni.self, from: data)
         }
-        let n = Nastaveni(server: "https://app.airine.eu", zarizeni: UUID().uuidString.lowercased(),
+        let n = Nastaveni(server: "https://app.airine.app", zarizeni: UUID().uuidString.lowercased(),
                           nazevZarizeni: Host.current().localizedName ?? "Mac")
         try n.uloz(domov)
         return n

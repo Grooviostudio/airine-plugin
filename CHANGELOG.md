@@ -1,5 +1,12 @@
 # Changelog
 
+## 20. 12. 2026
+
+- **Adresa airine.app.** Nová instalace se připojí na `https://app.airine.app` místo
+  `https://app.airine.eu`. Stávající instalace mají server uložený v nastavení a jedou
+  dál beze změny, `app.airine.eu` pro ně funguje i po přechodu. Odkazy na web
+  (marketplace, plugin, README) vedou na `https://airine.app`.
+
 ## 17. 11. 2026
 
 - **Krátký hook na začátku sezení.** `airine doporuceni --hook` už nevkládá celý katalog

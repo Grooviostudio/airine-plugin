@@ -4,7 +4,7 @@
 
 Airine is an operating system for freelancers and small businesses. It connects knowledge (markdown files), clients, projects, time tracking, tasks, invoicing, finance and sales into one data foundation, a single source of truth for you and your AI tool. It makes sure people and their AI agents get the right data and answers. Airine builds links between the data, so they find the facts with context. Work in the app or from your own AI tool through the Airine MCP server, with Claude and ChatGPT supported. Your data stays in the EU.
 
-This repository holds the Airine plugin for Claude Code and Cursor and a small macOS menu bar app. At the start of work it tells the agent which documents and skills apply to the project in Airine, and after a change it reports MD files and skills to Airine Knowledge. It works offline too. More at [airine.eu](https://airine.eu/en).
+This repository holds the Airine plugin for Claude Code and Cursor and a small macOS menu bar app. At the start of work it tells the agent which documents and skills apply to the project in Airine, and after a change it reports MD files and skills to Airine Knowledge. It works offline too. More at [airine.app](https://airine.app/en).
 
 The rest of this README is in Czech.
 

@@ -5,7 +5,7 @@
   "author": {
     "name": "Airine"
   },
-  "homepage": "https://airine.eu",
+  "homepage": "https://airine.app",
   "hooks": "./hooks/hooks.json",
   "mcpServers": {
     "airine-mistni": {

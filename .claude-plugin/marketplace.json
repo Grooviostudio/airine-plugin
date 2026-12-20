@@ -1,6 +1,6 @@
 {
   "name": "airine",
-  "owner": { "name": "Airine", "url": "https://airine.eu" },
+  "owner": { "name": "Airine", "url": "https://airine.app" },
   "metadata": { "description": "Airine plugins for Claude Code. Run your business with clarity. Knowledge and data in one place, for people and AI agents." },
   "plugins": [
     {
@@ -8,7 +8,7 @@
       "source": "./claude-plugin",
       "description": "At the start of work it recommends what applies to the project in Airine, and after a change it reports MD files and skills to Airine Knowledge. Needs the Airine app for Mac.",
       "version": "0.1.0",
-      "homepage": "https://airine.eu"
+      "homepage": "https://airine.app"
     }
   ]
 }
